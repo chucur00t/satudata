@@ -319,16 +319,6 @@ export async function getStaleOrgsCount(): Promise<number> {
     return Number(result[0]?.count || 0);
 }
 
-// ── Sync Status ──────────────────────────────────
-
-export async function getSyncStatus() {
-    const lastSync = await prisma.syncLog.findFirst({
-        orderBy: { startedAt: "desc" },
-    });
-
-    return lastSync;
-}
-
 // ── Data Hash (for insight staleness) ────────────
 
 export async function getDataHash(): Promise<string> {

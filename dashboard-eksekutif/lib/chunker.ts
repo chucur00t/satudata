@@ -3,8 +3,9 @@
  * Each chunk includes dataset metadata + a batch of rows.
  */
 
-const MAX_CHUNK_CHARS = 500;
+const MAX_CHUNK_CHARS = 1000;
 const ROWS_PER_CHUNK = 10;
+const OVERLAP_ROWS = 2;
 
 export interface TextChunk {
     content: string;
@@ -31,8 +32,9 @@ export function chunkResourceData(
 
     const chunks: TextChunk[] = [];
 
-    // Process rows in batches
-    for (let i = 0; i < rows.length; i += ROWS_PER_CHUNK) {
+    // Process rows in batches with overlap
+    const step = Math.max(1, ROWS_PER_CHUNK - OVERLAP_ROWS);
+    for (let i = 0; i < rows.length; i += step) {
         const batch = rows.slice(i, i + ROWS_PER_CHUNK);
 
         // Build chunk text: metadata header + rows as readable text

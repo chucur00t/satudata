@@ -56,6 +56,7 @@ export async function POST(request: NextRequest) {
         // Process hybrid search results
         if (hybridResults.length > 0) {
             vectorContext = "\n\n" + vectorResultsToContext(hybridResults);
+            console.log(`[AI Chat] KB matches: ${hybridResults.length} (top score: ${hybridResults[0]?.rank?.toFixed(3) || "n/a"})`);
         }
 
         // Process keyword results

@@ -1,6 +1,7 @@
 import { prisma } from "./prisma";
 import { fetchResource } from "./resource-fetcher";
 import { chunkResourceData, chunkDatasetMetadata, TextChunk } from "./chunker";
+import { generateEmbeddings } from "./embedding";
 import crypto from "crypto";
 
 const MAX_RESOURCES_PER_BATCH = 50;
@@ -21,7 +22,7 @@ function chunkId(resourceId: string, index: number): string {
 async function indexResource(
     resource: { id: string; url: string; format: string; name: string },
     dataset: { id: string; title: string; notes: string | null; orgTitle: string; tags: string[] }
-): Promise<number> {
+): Promise<number | { count: number; chunkIds: string[]; chunkTexts: string[] }> {
     // Check if already indexed
     const existing = await prisma.$queryRawUnsafe<{ count: bigint }[]>(
         `SELECT COUNT(*) as count FROM document_chunks WHERE resource_id = $1`,
@@ -45,6 +46,9 @@ async function indexResource(
     if (chunks.length === 0) return 0;
 
     // Store chunks with tsvector (no external API needed)
+    const storedChunkIds: string[] = [];
+    const storedChunkTexts: string[] = [];
+
     for (let i = 0; i < chunks.length; i++) {
         const chunk = chunks[i];
         const id = chunkId(resource.id, i);
@@ -59,16 +63,18 @@ async function indexResource(
             chunk.content,
             JSON.stringify(chunk.metadata)
         );
+        storedChunkIds.push(id);
+        storedChunkTexts.push(chunk.content);
     }
 
-    return chunks.length;
+    return { count: chunks.length, chunkIds: storedChunkIds, chunkTexts: storedChunkTexts };
 }
 
 /**
  * Index datasets in batch. Returns stats about the indexing process.
  */
 export async function indexDatasets(
-    options: { limit?: number; offset?: number } = {}
+    options: { limit?: number; offset?: number; withEmbeddings?: boolean } = {}
 ): Promise<{
     processedResources: number;
     totalChunks: number;
@@ -76,6 +82,7 @@ export async function indexDatasets(
 }> {
     const limit = options.limit || MAX_RESOURCES_PER_BATCH;
     const offset = options.offset || 0;
+    const withEmbeddings = options.withEmbeddings ?? true;
 
     const datasets = await prisma.dataset.findMany({
         skip: offset,
@@ -101,6 +108,8 @@ export async function indexDatasets(
     let processedResources = 0;
     let totalChunks = 0;
     const errors: string[] = [];
+    const allChunkIds: string[] = [];
+    const allChunkTexts: string[] = [];
 
     for (const dataset of datasets) {
         if (dataset.resources.length === 0) continue;
@@ -125,6 +134,8 @@ export async function indexDatasets(
                 JSON.stringify(metaChunk.metadata)
             );
             totalChunks++;
+            allChunkIds.push(metaId);
+            allChunkTexts.push(metaChunk.content);
         } catch (err) {
             errors.push(`Metadata ${dataset.title}: ${err}`);
         }
@@ -132,20 +143,64 @@ export async function indexDatasets(
         // Index each resource
         for (const resource of dataset.resources) {
             try {
-                const chunksAdded = await indexResource(resource, {
+                const result = await indexResource(resource, {
                     id: dataset.id,
                     title: dataset.title,
                     notes: dataset.notes,
                     orgTitle,
                     tags,
                 });
-                totalChunks += chunksAdded;
+                if (typeof result === "number") {
+                    totalChunks += result;
+                } else {
+                    totalChunks += result.count;
+                    allChunkIds.push(...result.chunkIds);
+                    allChunkTexts.push(...result.chunkTexts);
+                }
                 processedResources++;
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
                 errors.push(`${resource.url}: ${msg}`);
                 processedResources++;
             }
+        }
+    }
+
+    // Batch embed all new chunks if enabled
+    if (withEmbeddings && allChunkTexts.length > 0) {
+        try {
+            console.log(`🧠 Embedding ${allChunkTexts.length} chunks...`);
+            const EMBED_BATCH = 20;
+            for (let i = 0; i < allChunkTexts.length; i += EMBED_BATCH) {
+                const batchTexts = allChunkTexts.slice(i, i + EMBED_BATCH);
+                const batchIds = allChunkIds.slice(i, i + EMBED_BATCH);
+
+                try {
+                    const embeddings = await generateEmbeddings(batchTexts);
+                    for (let j = 0; j < batchIds.length; j++) {
+                        const embStr = `[${embeddings[j].join(",")}]`;
+                        await prisma.$executeRawUnsafe(
+                            `UPDATE document_chunks SET embedding = $1::vector WHERE id = $2`,
+                            embStr,
+                            batchIds[j]
+                        );
+                    }
+                } catch (embErr) {
+                    const msg = embErr instanceof Error ? embErr.message : String(embErr);
+                    console.warn(`⚠️ Embed batch ${i}-${i + EMBED_BATCH} failed: ${msg}`);
+                    // Rate limit handling
+                    if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
+                        await new Promise((r) => setTimeout(r, 15000));
+                    }
+                }
+
+                // Rate limiting delay
+                if (i + EMBED_BATCH < allChunkTexts.length) {
+                    await new Promise((r) => setTimeout(r, 200));
+                }
+            }
+        } catch (err) {
+            console.error("Embedding phase failed (non-critical):", err);
         }
     }
 
@@ -160,21 +215,19 @@ export async function getIndexStats(): Promise<{
     totalDatasets: number;
     totalResources: number;
 }> {
-    const [chunkCount, datasetCount, resourceCount] = await Promise.all([
-        prisma.$queryRawUnsafe<{ count: bigint }[]>(
-            `SELECT COUNT(*) as count FROM document_chunks`
-        ),
-        prisma.$queryRawUnsafe<{ count: bigint }[]>(
-            `SELECT COUNT(DISTINCT dataset_id) as count FROM document_chunks`
-        ),
-        prisma.$queryRawUnsafe<{ count: bigint }[]>(
-            `SELECT COUNT(DISTINCT resource_id) as count FROM document_chunks`
-        ),
-    ]);
+    const result = await prisma.$queryRawUnsafe<
+        { total_chunks: bigint; total_datasets: bigint; total_resources: bigint }[]
+    >(
+        `SELECT COUNT(*) as total_chunks,
+                COUNT(DISTINCT dataset_id) as total_datasets,
+                COUNT(DISTINCT resource_id) as total_resources
+         FROM document_chunks`
+    );
 
+    const row = result[0];
     return {
-        totalChunks: Number(chunkCount[0]?.count || 0),
-        totalDatasets: Number(datasetCount[0]?.count || 0),
-        totalResources: Number(resourceCount[0]?.count || 0),
+        totalChunks: Number(row?.total_chunks || 0),
+        totalDatasets: Number(row?.total_datasets || 0),
+        totalResources: Number(row?.total_resources || 0),
     };
 }

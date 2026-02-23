@@ -1,11 +1,19 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { Bot, Send, Loader2, Sparkles, RefreshCw, AlertCircle } from "lucide-react";
+import { Bot, Send, Loader2, Sparkles, RefreshCw, AlertCircle, Database, Zap } from "lucide-react";
 
 interface Message {
     role: "user" | "assistant";
     content: string;
+}
+
+interface KBStats {
+    totalChunks: number;
+    chunksWithEmbedding: number;
+    totalDatasets: number;
+    totalResources: number;
+    coveragePercent: number;
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -24,11 +32,58 @@ export default function AIPage() {
     const [insights, setInsights] = useState<string | null>(null);
     const [insightsLoading, setInsightsLoading] = useState(false);
     const [insightsError, setInsightsError] = useState<string | null>(null);
+    const [kbStats, setKBStats] = useState<KBStats | null>(null);
+    const [kbLoading, setKBLoading] = useState(false);
+    const [indexing, setIndexing] = useState(false);
+    const [indexResult, setIndexResult] = useState<string | null>(null);
     const chatEndRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages]);
+
+    // Load KB stats on mount
+    useEffect(() => {
+        loadKBStats();
+    }, []);
+
+    async function loadKBStats() {
+        setKBLoading(true);
+        try {
+            const res = await fetch("/api/ai/index");
+            const data = await res.json();
+            if (res.ok) {
+                setKBStats(data);
+            }
+        } catch {
+            // silently fail
+        } finally {
+            setKBLoading(false);
+        }
+    }
+
+    async function triggerIndexing() {
+        setIndexing(true);
+        setIndexResult(null);
+        try {
+            const res = await fetch("/api/ai/index", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ limit: 50, withEmbeddings: true }),
+            });
+            const data = await res.json();
+            if (res.ok) {
+                setIndexResult(`✅ ${data.totalChunks} chunks indexed, ${data.embedStats?.totalEmbedded || 0} embedded`);
+                loadKBStats();
+            } else {
+                setIndexResult(`❌ ${data.error}`);
+            }
+        } catch {
+            setIndexResult("❌ Gagal menghubungi server");
+        } finally {
+            setIndexing(false);
+        }
+    }
 
     async function sendMessage(text: string) {
         if (!text.trim() || loading) return;
@@ -98,7 +153,7 @@ export default function AIPage() {
                     AI Asisten
                 </h1>
                 <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                    Tanya jawab dan analisis data menggunakan Gemini AI
+                    Tanya jawab dan analisis data menggunakan Gemini AI + RAG Knowledge Base
                 </p>
             </div>
 
@@ -116,7 +171,7 @@ export default function AIPage() {
                                     AI Asisten Satu Data
                                 </h3>
                                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mb-6">
-                                    Tanyakan apa saja tentang data terbuka Kalimantan Barat. AI akan menganalisis data dari portal CKAN.
+                                    Tanyakan apa saja tentang data terbuka Kalimantan Barat. AI menganalisis dari Knowledge Base (RAG) + data CKAN.
                                 </p>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-md">
@@ -144,8 +199,8 @@ export default function AIPage() {
                                     )}
                                     <div
                                         className={`max-w-[80%] px-4 py-2.5 rounded-2xl text-sm ${msg.role === "user"
-                                                ? "bg-blue-600 text-white rounded-br-md"
-                                                : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-bl-md"
+                                            ? "bg-blue-600 text-white rounded-br-md"
+                                            : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-bl-md"
                                             }`}
                                     >
                                         <div className="whitespace-pre-wrap break-words leading-relaxed">
@@ -164,7 +219,7 @@ export default function AIPage() {
                                 <div className="px-4 py-3 rounded-2xl rounded-bl-md bg-slate-100 dark:bg-slate-800">
                                     <div className="flex items-center gap-2 text-xs text-slate-500">
                                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                        Menganalisis data...
+                                        Mencari di Knowledge Base & menganalisis...
                                     </div>
                                 </div>
                             </div>
@@ -201,61 +256,163 @@ export default function AIPage() {
                     </div>
                 </div>
 
-                {/* Insights Panel */}
-                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/60 dark:border-slate-800 p-5 h-fit">
-                    <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-2">
-                            <Sparkles className="w-4 h-4 text-amber-500" />
-                            <h3 className="text-sm font-semibold text-slate-800 dark:text-white">
-                                Auto Insights
-                            </h3>
-                        </div>
-                        <button
-                            onClick={loadInsights}
-                            disabled={insightsLoading}
-                            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 disabled:opacity-50 transition-colors"
-                            title="Generate insights"
-                        >
-                            <RefreshCw className={`w-3.5 h-3.5 ${insightsLoading ? "animate-spin" : ""}`} />
-                        </button>
-                    </div>
-
-                    {insightsError && (
-                        <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 dark:bg-red-950/30 mb-3">
-                            <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                            <p className="text-xs text-red-600 dark:text-red-400">{insightsError}</p>
-                        </div>
-                    )}
-
-                    {!insights && !insightsLoading && !insightsError && (
-                        <div className="text-center py-8">
-                            <Sparkles className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-                            <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-                                Klik tombol refresh untuk generate insight otomatis dari data terkini
-                            </p>
+                {/* Sidebar */}
+                <div className="space-y-4">
+                    {/* Knowledge Base Panel */}
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/60 dark:border-slate-800 p-5">
+                        <div className="flex items-center justify-between mb-4">
+                            <div className="flex items-center gap-2">
+                                <Database className="w-4 h-4 text-emerald-500" />
+                                <h3 className="text-sm font-semibold text-slate-800 dark:text-white">
+                                    Knowledge Base
+                                </h3>
+                            </div>
                             <button
-                                onClick={loadInsights}
-                                className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-medium hover:from-amber-600 hover:to-orange-600 transition-all shadow-sm"
+                                onClick={loadKBStats}
+                                disabled={kbLoading}
+                                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 disabled:opacity-50 transition-colors"
+                                title="Refresh stats"
                             >
-                                Generate Insights
+                                <RefreshCw className={`w-3.5 h-3.5 ${kbLoading ? "animate-spin" : ""}`} />
                             </button>
                         </div>
-                    )}
 
-                    {insightsLoading && (
-                        <div className="text-center py-8">
-                            <Loader2 className="w-6 h-6 text-amber-500 animate-spin mx-auto mb-2" />
-                            <p className="text-xs text-slate-500 dark:text-slate-400">
-                                AI sedang menganalisis data...
-                            </p>
-                        </div>
-                    )}
+                        {kbStats ? (
+                            <div className="space-y-3">
+                                {/* Coverage bar */}
+                                <div>
+                                    <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400 mb-1">
+                                        <span>Embedding Coverage</span>
+                                        <span className="font-medium text-emerald-600 dark:text-emerald-400">{kbStats.coveragePercent}%</span>
+                                    </div>
+                                    <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                        <div
+                                            className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
+                                            style={{ width: `${kbStats.coveragePercent}%` }}
+                                        />
+                                    </div>
+                                </div>
 
-                    {insights && (
-                        <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-wrap">
-                            {insights}
+                                <div className="grid grid-cols-2 gap-2">
+                                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50">
+                                        <div className="text-lg font-bold text-slate-800 dark:text-white">{kbStats.totalChunks.toLocaleString()}</div>
+                                        <div className="text-xs text-slate-500 dark:text-slate-400">Total Chunks</div>
+                                    </div>
+                                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50">
+                                        <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{kbStats.chunksWithEmbedding.toLocaleString()}</div>
+                                        <div className="text-xs text-slate-500 dark:text-slate-400">Dengan Vektor</div>
+                                    </div>
+                                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50">
+                                        <div className="text-lg font-bold text-slate-800 dark:text-white">{kbStats.totalDatasets}</div>
+                                        <div className="text-xs text-slate-500 dark:text-slate-400">Dataset</div>
+                                    </div>
+                                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50">
+                                        <div className="text-lg font-bold text-slate-800 dark:text-white">{kbStats.totalResources}</div>
+                                        <div className="text-xs text-slate-500 dark:text-slate-400">Resource</div>
+                                    </div>
+                                </div>
+
+                                {/* Index button */}
+                                <button
+                                    onClick={triggerIndexing}
+                                    disabled={indexing}
+                                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-xs font-medium hover:from-emerald-600 hover:to-teal-600 transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    {indexing ? (
+                                        <>
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            Indexing & Embedding...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Zap className="w-3.5 h-3.5" />
+                                            Index & Embed Sekarang
+                                        </>
+                                    )}
+                                </button>
+
+                                {indexResult && (
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 text-center">{indexResult}</p>
+                                )}
+                            </div>
+                        ) : kbLoading ? (
+                            <div className="text-center py-4">
+                                <Loader2 className="w-5 h-5 text-emerald-500 animate-spin mx-auto mb-2" />
+                                <p className="text-xs text-slate-500 dark:text-slate-400">Memuat statistik KB...</p>
+                            </div>
+                        ) : (
+                            <div className="text-center py-4">
+                                <Database className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Knowledge Base belum terindeks
+                                </p>
+                                <button
+                                    onClick={triggerIndexing}
+                                    disabled={indexing}
+                                    className="mt-3 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-xs font-medium hover:from-emerald-600 hover:to-teal-600 transition-all shadow-sm"
+                                >
+                                    Mulai Indexing
+                                </button>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Insights Panel */}
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/60 dark:border-slate-800 p-5">
+                        <div className="flex items-center justify-between mb-4">
+                            <div className="flex items-center gap-2">
+                                <Sparkles className="w-4 h-4 text-amber-500" />
+                                <h3 className="text-sm font-semibold text-slate-800 dark:text-white">
+                                    Auto Insights
+                                </h3>
+                            </div>
+                            <button
+                                onClick={loadInsights}
+                                disabled={insightsLoading}
+                                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 disabled:opacity-50 transition-colors"
+                                title="Generate insights"
+                            >
+                                <RefreshCw className={`w-3.5 h-3.5 ${insightsLoading ? "animate-spin" : ""}`} />
+                            </button>
                         </div>
-                    )}
+
+                        {insightsError && (
+                            <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 dark:bg-red-950/30 mb-3">
+                                <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                                <p className="text-xs text-red-600 dark:text-red-400">{insightsError}</p>
+                            </div>
+                        )}
+
+                        {!insights && !insightsLoading && !insightsError && (
+                            <div className="text-center py-6">
+                                <Sparkles className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                                    Klik tombol refresh untuk generate insight
+                                </p>
+                                <button
+                                    onClick={loadInsights}
+                                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-medium hover:from-amber-600 hover:to-orange-600 transition-all shadow-sm"
+                                >
+                                    Generate Insights
+                                </button>
+                            </div>
+                        )}
+
+                        {insightsLoading && (
+                            <div className="text-center py-6">
+                                <Loader2 className="w-6 h-6 text-amber-500 animate-spin mx-auto mb-2" />
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    AI sedang menganalisis data...
+                                </p>
+                            </div>
+                        )}
+
+                        {insights && (
+                            <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-wrap">
+                                {insights}
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
         </>

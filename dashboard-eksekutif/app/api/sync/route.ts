@@ -1,9 +1,16 @@
 import { NextResponse } from "next/server";
 import { syncCKANToDatabase, getLastSync } from "@/lib/sync";
+import { runIndexPipeline } from "@/lib/rag-pipeline";
 
 export async function POST() {
     try {
         const result = await syncCKANToDatabase();
+
+        // Fire-and-forget: trigger RAG indexing + embedding after sync
+        runIndexPipeline().catch((err) =>
+            console.error("[Auto-Index] Pipeline error:", err)
+        );
+
         return NextResponse.json(result);
     } catch (error) {
         const message =

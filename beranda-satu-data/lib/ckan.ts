@@ -4,6 +4,11 @@ import type {
     CKANDataset,
     CKANOrganization,
     CKANGroup,
+    CKANResource,
+    CKANTag,
+    CKANLicense,
+    CKANDatastoreResult,
+    CKANStatusInfo,
     SiteStats,
 } from "./types";
 import {
@@ -260,5 +265,90 @@ export async function getSiteStats(): Promise<SiteStats> {
         organizationCount: orgs.length,
         groupCount: groups.length,
     };
+}
+
+// ── Resource Queries ──────────────────────────────
+
+/**
+ * Fetch a single resource by ID.
+ * Maps to: resource_show
+ */
+export async function getResourceInfo(id: string): Promise<CKANResource> {
+    return ckanFetch<CKANResource>(
+        `resource_show?id=${encodeURIComponent(id)}`,
+        { revalidate: 300 }
+    );
+}
+
+// ── Tag Queries ──────────────────────────────────
+
+/**
+ * Fetch all tags from CKAN.
+ * Maps to: tag_list
+ */
+export async function getTagList(options?: {
+    allFields?: boolean;
+}): Promise<CKANTag[] | string[]> {
+    const params = new URLSearchParams();
+    if (options?.allFields) params.set("all_fields", "true");
+    return ckanFetch<CKANTag[] | string[]>(
+        `tag_list?${params.toString()}`,
+        { revalidate: 3600 }
+    );
+}
+
+// ── License Queries ──────────────────────────────
+
+/**
+ * Fetch all available licenses.
+ * Maps to: license_list
+ */
+export async function getLicenseList(): Promise<CKANLicense[]> {
+    return ckanFetch<CKANLicense[]>(
+        "license_list",
+        { revalidate: 86400 }
+    );
+}
+
+// ── Datastore Queries ────────────────────────────
+
+/**
+ * Search the datastore for a resource.
+ * Maps to: datastore_search
+ */
+export async function getDatastoreSearch(
+    resourceId: string,
+    options?: {
+        limit?: number;
+        offset?: number;
+        fields?: string[];
+        q?: string;
+        sort?: string;
+    }
+): Promise<CKANDatastoreResult> {
+    const params = new URLSearchParams();
+    params.set("resource_id", resourceId);
+    if (options?.limit) params.set("limit", String(options.limit));
+    if (options?.offset) params.set("offset", String(options.offset));
+    if (options?.fields) params.set("fields", options.fields.join(","));
+    if (options?.q) params.set("q", options.q);
+    if (options?.sort) params.set("sort", options.sort);
+    return ckanFetch<CKANDatastoreResult>(
+        `datastore_search?${params.toString()}`,
+        { revalidate: false }
+    );
+}
+
+// ── Site Info Queries ────────────────────────────
+
+/**
+ * Fetch CKAN site status and health info.
+ * Maps to: status_show
+ */
+export async function getStatusInfo(): Promise<CKANStatusInfo> {
+    return ckanFetch<CKANStatusInfo>(
+        "status_show",
+        { revalidate: 3600 }
+    );
 }
 
