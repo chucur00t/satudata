@@ -1,0 +1,23 @@
+services:
+  beranda-satu-data:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CKAN_URL: https://data.kalbarprov.go.id
+    profiles: ["dev"]
+    container_name: beranda-satu-data
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      CKAN_URL: https://data.kalbarprov.go.id
+      DATABASE_URL: postgresql://satudata:satudata2025@host.docker.internal:5432/dashboard_eksekutif
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+

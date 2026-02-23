@@ -1,0 +1,100 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    profiles: ["dev"]
+    container_name: satudata-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-satudata}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-satudata2025}
+      POSTGRES_DB: ${POSTGRES_DB:-dashboard_eksekutif}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - satudata-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U satudata -d dashboard_eksekutif"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db-migrate:
+    build:
+      context: ./dashboard-eksekutif
+      dockerfile: Dockerfile
+      target: migrator
+    profiles: ["dev"]
+    container_name: db-migrate
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-satudata}:${POSTGRES_PASSWORD:-satudata2025}@postgres:5432/${POSTGRES_DB:-dashboard_eksekutif}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - satudata-net
+    restart: "no"
+
+  dashboard-eksekutif:
+    build:
+      context: ./dashboard-eksekutif
+      dockerfile: Dockerfile
+      args:
+        CKAN_URL: ${CKAN_URL:-https://data.kalbarprov.go.id}
+    profiles: ["dev"]
+    container_name: dashboard-eksekutif
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-satudata}:${POSTGRES_PASSWORD:-satudata2025}@postgres:5432/${POSTGRES_DB:-dashboard_eksekutif}
+      CKAN_URL: ${CKAN_URL:-https://data.kalbarprov.go.id}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      AUTH_SECRET: ${AUTH_SECRET:-dashboard-eksekutif-secret-key-2025}
+      AUTH_URL: http://localhost:3000
+      AUTH_TRUST_HOST: "true"
+      NEXT_PUBLIC_PORTAL_URL: ${NEXT_PUBLIC_PORTAL_URL:-https://satudata.kalbarprov.go.id}
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    networks:
+      - satudata-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  beranda-satu-data:
+    build:
+      context: ./beranda-satu-data
+      dockerfile: Dockerfile
+      args:
+        CKAN_URL: ${CKAN_URL:-https://data.kalbarprov.go.id}
+    profiles: ["dev"]
+    container_name: beranda-satu-data
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-satudata}:${POSTGRES_PASSWORD:-satudata2025}@postgres:5432/${POSTGRES_DB:-dashboard_eksekutif}
+      CKAN_URL: ${CKAN_URL:-https://data.kalbarprov.go.id}
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    networks:
+      - satudata-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  pgdata:
+    driver: local
+
+networks:
+  satudata-net:
+    driver: bridge

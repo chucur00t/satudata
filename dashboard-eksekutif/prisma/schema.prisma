@@ -1,0 +1,132 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id           String    @id
+  name         String    @unique
+  title        String
+  description  String    @default("")
+  imageUrl     String?   @map("image_url")
+  packageCount Int       @default(0) @map("package_count")
+  createdAt    DateTime? @map("created_at")
+  datasets     Dataset[]
+
+  @@map("organizations")
+}
+
+model Group {
+  id           String         @id
+  name         String         @unique
+  title        String
+  description  String         @default("")
+  imageUrl     String?        @map("image_url")
+  packageCount Int            @default(0) @map("package_count")
+  datasets     DatasetGroup[]
+
+  @@map("groups")
+}
+
+model Dataset {
+  id               String          @id
+  name             String          @unique
+  title            String
+  notes            String?
+  url              String?
+  metadataCreated  DateTime        @map("metadata_created")
+  metadataModified DateTime        @map("metadata_modified")
+  numResources     Int             @default(0) @map("num_resources")
+  numTags          Int             @default(0) @map("num_tags")
+  licenseTitle     String?         @map("license_title")
+  author           String?
+  authorEmail      String?         @map("author_email")
+  organizationId   String?         @map("organization_id")
+  organization     Organization?   @relation(fields: [organizationId], references: [id])
+  resources        Resource[]
+  tags             DatasetTag[]
+  groups           DatasetGroup[]
+
+  @@index([organizationId])
+  @@index([metadataCreated])
+  @@index([metadataModified])
+  @@map("datasets")
+}
+
+model Resource {
+  id           String    @id
+  name         String    @default("")
+  format       String    @default("")
+  url          String    @default("")
+  description  String?
+  size         BigInt?
+  mimetype     String?
+  createdAt    DateTime? @map("created_at")
+  lastModified DateTime? @map("last_modified")
+  datasetId    String    @map("dataset_id")
+  dataset      Dataset   @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+
+  @@index([datasetId])
+  @@index([format])
+  @@map("resources")
+}
+
+model Tag {
+  id       String       @id @default(cuid())
+  name     String       @unique
+  datasets DatasetTag[]
+
+  @@map("tags")
+}
+
+model DatasetTag {
+  datasetId String  @map("dataset_id")
+  tagId     String  @map("tag_id")
+  dataset   Dataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([datasetId, tagId])
+  @@map("dataset_tags")
+}
+
+model DatasetGroup {
+  datasetId String  @map("dataset_id")
+  groupId   String  @map("group_id")
+  dataset   Dataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  group     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([datasetId, groupId])
+  @@map("dataset_groups")
+}
+
+model SyncLog {
+  id            String   @id @default(cuid())
+  startedAt     DateTime @default(now()) @map("started_at")
+  completedAt   DateTime? @map("completed_at")
+  status        String   @default("running") // running, success, failed
+  datasetsTotal Int      @default(0) @map("datasets_total")
+  datasetsNew   Int      @default(0) @map("datasets_new")
+  datasetsUpdated Int    @default(0) @map("datasets_updated")
+  errorMessage  String?  @map("error_message")
+  durationMs    Int?     @map("duration_ms")
+
+  @@index([startedAt])
+  @@map("sync_logs")
+}
+
+model Insight {
+  id        String   @id @default(cuid())
+  type      String   // executive_summary, org_analysis, trend_analysis, format_analysis
+  content   String   @db.Text
+  dataHash  String   @map("data_hash") // hash of input data to detect staleness
+  createdAt DateTime @default(now()) @map("created_at")
+  expiresAt DateTime @map("expires_at")
+
+  @@unique([type])
+  @@index([type, expiresAt])
+  @@map("insights")
+}
